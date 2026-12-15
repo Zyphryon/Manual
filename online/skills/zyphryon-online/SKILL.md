@@ -1,6 +1,6 @@
 ---
 name: zyphryon-online
-description: Use when a game built on the Zyphryon engine talks to Steam through Zyphryon Online (ZyOnline, ZyPlugin::Online) — opening `steam://` addresses with Online::Open or Online::Host, polling a Service or Server, overriding Handler events, unlocking achievements and storing statistics (Progress), leaderboards (Ranking), friends, avatars and rich presence (Roster), cloud saves (Cloud), ownership and downloadable content (Catalog), items, drops and purchases (Inventory), lobbies and their search (Matchmaker), relayed messages between players and servers (Relay), tickets that prove a player (Passport), running a dedicated or player-hosted game server, or debugging a session that will not open, callbacks that never run, or an achievement that does not unlock.
+description: Use when a game built on the Zyphryon engine talks to Steam through Zyphryon Online (ZyOnline, ZyPlugin::Online) — opening `steam://` addresses with Online::Open or Online::Host, polling a Service or Server, overriding Handler events, unlocking achievements and storing statistics (Progress), leaderboards (Ranking), friends, avatars and rich presence (Roster), cloud saves (Cloud), ownership and downloadable content (Catalog), items, drops and purchases (Inventory), lobbies and their search (Matchmaker), relayed messages between players and servers (Relay), tickets that prove a player (Passport), masking chat and names with Steam's text filter (Service::Filter), running a dedicated or player-hosted game server, a server reading or awarding its guests' achievements (Referee), or debugging a session that will not open, callbacks that never run, or an achievement that does not unlock.
 ---
 
 # Zyphryon Online
@@ -22,8 +22,8 @@ Online::Open("steam://480", Handler)                 Online::Host("steam://480?p
      Poll()            once a frame                         Poll()            once a frame
      GetCatalog()      ownership, DLC                       Admit / Dismiss   check guests' tickets
      GetRoster()       friends, presence                    GetRelay()        the same relay class
-     GetProgress()     achievements, statistics             GetIdentity()     who players connect to
-     GetRanking()      leaderboards
+     GetProgress()     achievements, statistics             GetReferee()      guests' achievements
+     GetRanking()      leaderboards                         GetIdentity()     who players connect to
      GetCloud()        save files
      GetInventory()    items and purchases
      GetPassport()     tickets
@@ -49,6 +49,7 @@ Online::Open("steam://480", Handler)                 Online::Host("steam://480?p
 | `Passport` | `.../Online.Core/Passport.hpp` | Tickets that prove who a player is |
 | `Matchmaker` | `.../Online.Core/Matchmaker.hpp` | Lobbies |
 | `Relay` | `.../Online.Core/Relay.hpp` | Messages through Steam's relays, with or without a connection |
+| `Referee` | `.../Online.Core/Referee.hpp` | A server's hold on the achievements and statistics of its guests |
 | `Player`, `Lobby`, `Link`, `Verdict` | `.../Online.Core/Common.hpp` | The identifiers every area shares |
 
 Everything lives in the namespace `ZyPlugin::Online`. You include one header:
@@ -97,12 +98,12 @@ Read the one that matches the task.
 | Chapter | Read it when |
 |---------|--------------|
 | [getting-started.md](references/getting-started.md) | Adding ZyOnline to a CMake program, the Steam runtime file, `steam_appid.txt`, opening a session, `Poll`, the `Handler` |
-| [player.md](references/player.md) | Reading who the player is, what they own (`Catalog`), their friends and presence (`Roster`), and cloud saves (`Cloud`) |
+| [player.md](references/player.md) | Reading who the player is, what they own (`Catalog`), their friends and presence (`Roster`), filtering what players write (`Service::Filter`), and cloud saves (`Cloud`) |
 | [progress.md](references/progress.md) | Achievements, statistics and their icons (`Progress`), and leaderboards (`Ranking`) |
 | [inventory.md](references/inventory.md) | Items, playtime drops, consuming, crafting, prices and purchases (`Inventory`) |
 | [lobbies.md](references/lobbies.md) | Creating, searching and joining lobbies, lobby data and chat, invitations (`Matchmaker`) |
 | [relay.md](references/relay.md) | Sending messages between players and servers, connections and posts (`Relay`) |
-| [server.md](references/server.md) | Running a dedicated or player-hosted game server, address options, checking tickets (`Server`, `Passport`) |
+| [server.md](references/server.md) | Running a dedicated or player-hosted game server, address options, checking tickets (`Server`, `Passport`), a server reading and awarding its guests' achievements (`Referee`) |
 
 ## Top traps
 
@@ -133,20 +134,24 @@ Read the one that matches the task.
     revokes its ticket.
 14. **`OnProgress` is a "read again" notice.** It fires only when the player's progress arrives after the session
     opened. Read at start as well.
+15. **Cloud files answer later.** `Cloud::Write` and `Cloud::Read` hand their outcome to a callback inside a later
+    `Poll()`, never in place.
+16. **A server loads a guest's progress late, not at once.** `Referee::Load` asked within about two seconds of the
+    ticket being trusted is refused, and stays refused for that guest. See [server.md](references/server.md).
 
 ## Gaps in the current code
 
 These are not there; do not look for them:
 
 - Steam is the only service. An address with another prefix opens nothing.
-- No Workshop, screenshots, timeline, Steam Input, Remote Play, text filtering, on-screen keyboard or voice.
+- No Workshop, screenshots, timeline, Steam Input, Remote Play, on-screen keyboard or voice.
 - No calls that open the overlay. `Handler::OnOverlay` only tells you it opened or closed, so the game can pause.
 - No server browser. A `Server` signs in, checks its guests and is reached by relay.
-- A server cannot read or change the achievements and statistics of its guests.
 - No Steam groups, group chat or friend messages.
-- `Cloud` reads and writes whole files on the calling thread.
+- `Cloud` reads and writes whole files. There is no streaming and no reading part of a file.
 - `Relay` has one channel, no direct IP addresses and no tuning of rates or timeouts.
-- Only Windows has been built and run. `Inventory` has only been run against an application without items.
+- Only Windows has been built and run. `Inventory` has only been run against an application without items, and
+  `Referee` has only read a guest's progress, never changed it.
 
 ## Where it lives
 

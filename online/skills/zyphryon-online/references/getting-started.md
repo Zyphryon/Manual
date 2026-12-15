@@ -233,6 +233,7 @@ which keep it for as long as the session lives.
 | `GetLanguage()` | The language the player chose for the game, as Steam names it, such as `english` |
 | `GetTime()` | The time by Steam's clock in seconds since 1970, which the player cannot set |
 | `IsOnline()` | `true` while Steam answers, `false` while the player is offline |
+| `Filter(Kind, Author, Words)` | The text with what Steam and the player's settings keep out masked. See [player.md](player.md) |
 
 ## Common mistakes
 

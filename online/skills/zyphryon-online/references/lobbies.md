@@ -183,7 +183,8 @@ Every member gets `OnLobbyMessage`, the sender included. A message holds at most
 payload is bytes, so it can carry text or a small packed structure. The span handed to `OnLobbyMessage` lives only
 during the call.
 
-Lobby messages are for chat and ready checks. Send game traffic through the relay.
+Lobby messages are for chat and ready checks. Send game traffic through the relay. Run chat another player wrote
+through `Service::Filter` before you show it (see [player.md](player.md)).
 
 ## Invitations
 

@@ -1,7 +1,7 @@
 # Game servers and tickets
 
-This chapter covers `Server` (this process signed in to Steam as a game server) and `Passport` (tickets that prove
-who a player is).
+This chapter covers `Server` (this process signed in to Steam as a game server), `Passport` (tickets that prove
+who a player is) and `Referee` (a server reading and changing the achievements and statistics of its guests).
 
 ## Opening a server
 
@@ -78,6 +78,7 @@ void Tick()
 | `IsOnline()` | `true` while Steam answers. `false` before the first sign-in and while out of reach |
 | `GetIdentity()` | The `Player` value players connect to, or 0 until signed in |
 | `GetRelay()` | The relay players reach the server through (see [relay.md](relay.md)) |
+| `GetReferee()` | The achievements and statistics of the server's guests, covered below |
 | `IsSecure()` | `true` once Steam says the server is guarded against cheats |
 | `IsOutdated()` | `true` when Steam asked for a restart since the last call, as it does once a newer build is out |
 
@@ -246,8 +247,86 @@ mWebTicket = Session->GetPassport().Issue("my-backend", Passport::Issued([this](
 
 The text is the name your web server checks the ticket under. Both sides must use the same one.
 
+## Guests' achievements and statistics
+
+A player's own machine can be made to say anything. A game whose server decides who earned what gives the
+achievement from the server, through `Referee`.
+
+```cpp
+Ref<Referee> Judge = mHost->GetReferee();
+```
+
+### Loading a guest
+
+Nothing of a guest can be read or changed until their progress was loaded:
+
+```cpp
+mHost->GetReferee().Load(Guest, Referee::Reply([this, Guest](Bool There)
+{
+    if (There)
+    {
+        mOwner->MarkLoaded(Guest);
+    }
+}));
+```
+
+**Do not load the moment `OnVerdict` says `Trusted`.** In the checks made, a load asked at once, or two seconds
+after the verdict, was refused, and every later load of that guest was refused as well, over the 27 seconds tried.
+A first load asked five seconds after the verdict worked. So load a guest once they have been in for a while, such
+as when their first match starts, and treat a refused load as final for that stay.
+
+### Reading and changing
+
+| Call | Does |
+|------|------|
+| `IsUnlocked(Guest, Name)` | `true` when the guest earned the achievement |
+| `Unlock(Guest, Name)` | Gives the guest the achievement, which Steam shows once stored |
+| `Lock(Guest, Name)` | Takes the achievement back |
+| `GetInteger(Guest, Name)`, `SetInteger(Guest, Name, Value)` | A statistic kept as a whole number |
+| `GetReal(Guest, Name)`, `SetReal(Guest, Name, Value)` | A statistic kept as a real |
+| `Store(Guest, Callback)` | Sends every change made to the guest to Steam |
+
+Getters return `false` or 0 for a guest that is not loaded. As with a player's own progress, a change stays on
+the server until `Store`.
+
+```cpp
+void Match::OnWon(Player Guest)
+{
+    Ref<Referee> Judge = mHost->GetReferee();
+
+    Judge.Unlock(Guest, "ACH_WIN_ONE_GAME");
+    Judge.SetInteger(Guest, "NumWins", Judge.GetInteger(Guest, "NumWins") + 1);
+
+    Judge.Store(Guest, Referee::Reply([](Bool Kept)
+    {
+        if (!Kept)
+        {
+            LOG_W("Match: Steam did not keep the guest's progress");
+        }
+    }));
+}
+```
+
+### What Steam asks before a server may change anything
+
+- The achievement or statistic must be set, in the Steamworks settings, to be changed by game servers.
+- The server must run from an address the Steamworks settings declare as an official server of the application.
+
+When either is missing, the setter logs a warning and changes nothing:
+
+```
+Steam: The statistic 'NumWins' is not the server's to change, or the guest is not loaded
+```
+
+The same warning appears for a statistic that only counts up when it is set lower than it is.
+
+> Loading and reading were checked against live Steam, where the server read exactly what the player had stored.
+> Changing was not: the test application lets no server change progress, so `Unlock`, `Lock`, the setters and a
+> `Store` that carries a change have never been seen working.
+
 ## Traps
 
+- **Loading a guest at the verdict.** The load is refused and stays refused. Wait a few seconds.
 - **Using the server before it is online.** `GetIdentity()` is 0 until `IsOnline()` is `true`.
 - **Treating `Admit` as the verdict.** Wait for `OnVerdict`.
 - **Letting a guest play while Steam decides.** Hold them at a loading screen until `Trusted`.

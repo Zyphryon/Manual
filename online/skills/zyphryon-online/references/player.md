@@ -1,9 +1,11 @@
-# The player: ownership, friends and cloud saves
+# The player: ownership, friends, text and cloud saves
 
 This chapter covers three areas of a session: `Catalog` (what the player owns and has installed), `Roster` (their
-friends and what each side shows the other) and `Cloud` (files Steam carries between their machines).
+friends and what each side shows the other) and `Cloud` (files Steam carries between their machines). It also
+covers `Service::Filter`, which masks what players write.
 
-All three answer at once from what the Steam client already holds, apart from the few calls marked below.
+`Catalog` and `Roster` answer at once from what the Steam client already holds, apart from the few calls marked
+below. `Cloud` reads and writes answer on a later poll.
 
 ## Catalog
 
@@ -148,6 +150,33 @@ The text is handed to the friend's game as it is. When the friend accepts, their
 `Handler::OnSummon(Friend, Command)` with the same text. For lobbies there is a shorter path,
 `Matchmaker::Invite`, in [lobbies.md](lobbies.md).
 
+## Filtering what players write
+
+Steam masks profanity, and whatever else the player chose to hide in their account settings. Run every text another
+player wrote through `Filter` before you show it.
+
+```cpp
+void OnLobbyMessage(Lobby Room, Player Member, ConstSpan<Byte> Message) override
+{
+    const Text Said(reinterpret_cast<ConstPtr<Char>>(Message.GetData()), Message.GetSize());
+
+    mOwner->ShowChat(Member, mSession->Filter(Service::Writing::Chat, Member, Said));
+}
+```
+
+| `Writing` | Use it for |
+|-----------|------------|
+| `Content` | Text that belongs to the game, such as the name of a level. Only what the law asks is masked |
+| `Chat` | What one player says to others |
+| `Name` | The name of a player, a character or an item |
+
+`Author` is the player who wrote the text. The player's settings may treat their own words and their friends' more
+gently than a stranger's. In the check made, a stranger's chat came back with the rude word as asterisks, and the
+player's own came back as written.
+
+`Filter` answers at once with a new `Str`. When Steam has no filter for the game's language, the text comes back
+unchanged.
+
 ## Cloud
 
 ```cpp
@@ -155,27 +184,42 @@ Ref<Cloud> Files = Session->GetCloud();
 ```
 
 Steam keeps the files a game writes here and brings them to every machine the player plays on. Files are read and
-written whole, on the calling thread.
+written whole. Both answer inside a later `Poll()`, so a large save does not stall the frame.
 
 ```cpp
 void Save(Ref<Service> Session, ConstSpan<Byte> Data)
 {
-    if (!Session.GetCloud().Write("saves/slot1.sav", Data))
+    Session.GetCloud().Write("saves/slot1.sav", Data, Cloud::Reply([](Bool Written)
     {
-        LOG_W("Save: Steam refused the file, {0} bytes left", Session.GetCloud().GetSpace());
-    }
+        if (!Written)
+        {
+            LOG_W("Save: Steam refused the file");
+        }
+    }));
 }
 
-Bool Load(Ref<Service> Session, Ref<Sequence<Byte>> Data)
+void Load(Ref<Service> Session, Ptr<Game> Owner)
 {
-    return Session.GetCloud().Read("saves/slot1.sav", Data);
+    Session.GetCloud().Read("saves/slot1.sav", Cloud::Loaded([Owner](ConstSpan<Byte> Data)
+    {
+        if (Data.IsEmpty())
+        {
+            Owner->StartFresh();
+        }
+        else
+        {
+            Owner->Restore(Data);   // The bytes are gone when this returns. Copy what you keep.
+        }
+    }));
 }
 ```
 
+`Write` copies the bytes before it returns, so the buffer may be freed right after the call.
+
 | Call | Does |
 |------|------|
-| `Write(Name, Content)` | Writes the file whole. `false` when it would not fit or the name is refused |
-| `Read(Name, Content)` | Reads the file whole into the sequence. `false` when there is none by the name |
+| `Write(Name, Content, Callback)` | Writes the file whole. The callback is told `false` when it would not fit or the name is refused. Pass `Cloud::Reply()` to drop the outcome |
+| `Read(Name, Callback)` | Reads the file whole. The callback is handed the bytes, or none when there is no file by the name |
 | `Delete(Name)` | Deletes the file on this machine and every other |
 | `Exists(Name)` | `true` when Steam keeps the file |
 | `GetFiles()` | Every file, as `File { Name, Size, Time }`, a view that lives until the next call |
@@ -191,12 +235,13 @@ Names may hold folders parted by `/`.
 
 ```cpp
 Session->GetCloud().Begin();
-Session->GetCloud().Write("saves/slot1.world", World);
-Session->GetCloud().Write("saves/slot1.hero", Hero);
+Session->GetCloud().Write("saves/slot1.world", World, Cloud::Reply());
+Session->GetCloud().Write("saves/slot1.hero", Hero, Cloud::Reply());
 Session->GetCloud().End();
 ```
 
-Without the group, another machine could receive the new world with the old hero.
+Without the group, another machine could receive the new world with the old hero. `End` may be called right after
+the writes. The group closes once every write made in it has landed.
 
 ### Files changed while the game runs
 
@@ -220,6 +265,9 @@ void OnCloud() override
 
 ### Traps
 
-- Large files stall the frame, since reads and writes run on the calling thread. Save at quiet moments.
+- **Reading the outcome in place.** `Write` and `Read` answer inside a later `Poll()`, never before they return.
+- **Keeping the bytes.** The span handed to a `Read` callback is gone when the callback returns.
+- **A missing file and an empty one look alike.** Both hand the callback no bytes. Use `Exists` to tell them apart.
 - `IsEnabled()` being `false` does not stop `Write` from working. The file then stays on this machine.
-- `Read` replaces what the sequence held.
+- **Saving on the way out.** A write made right before the session closed was still kept in the one check made,
+  but its callback never runs. Save before you start closing when you need the outcome.
