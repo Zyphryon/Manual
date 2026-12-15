@@ -1,0 +1,11 @@
+{
+  "name": "zyphryon-online",
+  "description": "Usage guide for Zyphryon Online: Steam sessions, achievements, leaderboards, friends, cloud saves, inventory, lobbies, relayed messages and game servers.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Zyphryon"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Zyphryon/Manual",
+  "repository": "https://github.com/Zyphryon/Manual"
+}

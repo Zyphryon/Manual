@@ -9,6 +9,7 @@ holds one skill: a tutorial-length guide an agent reads on demand while building
 | `zyphryon-ui` | [UI](https://github.com/Zyphryon/UI) | hosting the UI, themes, layouts, widgets, data binding, text and images |
 | `zyphryon-studio` | [Studio](https://github.com/Zyphryon/Studio) | the asset baker: textures, trackers, models, materials, fonts, sounds, output formats |
 | `zyphryon-database` | [Database](https://github.com/Zyphryon/Database) | connections, queries, SQLite, PostgreSQL, digests |
+| `zyphryon-online` | [Online](https://github.com/Zyphryon/Online) | Steam sessions, friends, achievements, leaderboards, cloud saves, inventory, lobbies, relayed messages, game servers |
 
 ## Install
 
@@ -20,6 +21,7 @@ In Claude Code:
 /plugin install zyphryon-ui@zyphryon
 /plugin install zyphryon-studio@zyphryon
 /plugin install zyphryon-database@zyphryon
+/plugin install zyphryon-online@zyphryon
 ```
 
 Install only the ones you use. A skill loads when a task matches its description; you can also call it directly,

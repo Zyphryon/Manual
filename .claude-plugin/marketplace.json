@@ -3,7 +3,7 @@
   "owner": {
     "name": "Zyphryon"
   },
-  "description": "Usage guides for the Zyphryon engine, UI, Studio and Database.",
+  "description": "Usage guides for the Zyphryon engine, UI, Studio, Database and Online.",
   "plugins": [
     {
       "name": "zyphryon-engine",
@@ -20,6 +20,10 @@
     {
       "name": "zyphryon-database",
       "source": "./database"
+    },
+    {
+      "name": "zyphryon-online",
+      "source": "./online"
     }
   ]
 }
