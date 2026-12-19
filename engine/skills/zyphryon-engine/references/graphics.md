@@ -446,7 +446,7 @@ slot and writing `Output` (`Pass::kNone` for the display). In order:
 | `PostEffectTemporal` | `Temporal.vfx` | antialias is `Temporal`; it jitters the view (`GetJitter`) and blends history |
 | `PostEffectBloom` | `Bloom.vfx` | `Bloom.Strength > 0`; down a chain of halves and back up |
 | `PostEffectExposure` | `Exposure.vfx` | `Exposure.Auto`; meters the image and eases (`Measure`, `Adapt`, `Keep` stages) |
-| `PostEffectFinal` | `Final.vfx` | always: exposure level, tone curve (`Neutral`, `ACES`, `AgX`), lift/gamma/gain, posterize, 3D LUT, vignette, grain, aberration, then `FXAA` or the temporal sharpen |
+| `PostEffectFinal` | `Final.vfx` | always: exposure level, tone curve (`Neutral`, `ACES`, `AgX`), saturation, posterize, 3D LUT, vignette, grain, aberration, then `FXAA` or the temporal sharpen |
 
 | Setter | Value |
 |---|---|
@@ -455,7 +455,8 @@ slot and writing `Output` (`Pass::kNone` for the display). In order:
 | `SetExposure(Exposure { Auto = false, Level = 1, Minimum = 0.25, Maximum = 4, Curve = ACES })` | Light the image is given and the tone curve. |
 | `SetGrade(Grade { Saturation = 1, Posterize = 0, Table, Blend = 1 })` | Colour grade; `Table` is a look-up volume and `Blend` the share of it laid over the image. |
 | `SetLens(Lens { Vignette = 0, Grain = 0, Aberration = 0, Cadence = 24 })` | What the glass leaves on the image. |
-| `SetAntialias(Antialias::None / FXAA / Temporal)` | Edge smoothing. |
+| `SetRange(Range { White = 0, Peak = 1000 })` | Brightness an HDR display shows the image at, in nits; `White = 0` outside HDR. |
+| `SetAntialias(PostEffect::Antialias::None / FXAA / Temporal)` | Edge smoothing. |
 | `SetShift(Shift, Scale)` | Where the last image stood, for temporal reprojection. |
 | `Advance(Time)` | Once a frame. |
 
