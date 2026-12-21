@@ -69,7 +69,9 @@ source art ──► Importer ──► in-memory data ──► Process (mips, 
 8. **Studio writes each material image under its own slot name**: `Albedo`, `Normal`, `Roughness`, `Metallic`,
    `Specular`, `Emissive`, `Displacement`, `Occlusion`, `Opacity`. A technique that reads packed maps instead (one
    texture holding roughness, metalness and occlusion) will not see the separate `Roughness`, `Metallic` and
-   `Occlusion` images. Pack them with `pack` and channel splicing, then edit the manifest.
+   `Occlusion` images. Pack them with `pack` and channel splicing, bind the result in a `.mtl` named after the
+   material, and bake with `--library` and `--mount` so the manifest lists that file. A material typed into the
+   manifest is lost to the next bake, which writes the materials again.
 9. **Clips come only with a skin.** An FBX whose meshes have no skin deformer bakes no skeleton and no clips, even
    when its nodes are animated. `--no-rig` bakes a rigged source as a static prop.
 10. **Sounds are mono or stereo, at 48 kHz.** More than two channels is refused. Everything is resampled to the

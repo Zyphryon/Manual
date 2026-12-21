@@ -273,7 +273,8 @@ How a preset is applied:
 - The preset's switches are placed before the typed ones, and the last occurrence wins, so **a switch typed on the
   command line always beats the same switch in the preset**.
 - An unknown preset name fails with `Studio: '<name>' is not a preset; the built-in ones are sprite, normal and
-  relief`, exit `2`. So does a `--presets` file that cannot be read, and a `--preset` with no name
+  relief`, exit `2`. So does a `--presets` file that cannot be read, one that is not JSON
+  (`Studio: '<file>' is not valid JSON: <where>`), and a `--preset` with no name
   (`Studio: '--preset' takes a name; the built-in ones are sprite, normal and relief`).
 - `--presets` alone, without `--preset`, does nothing.
 
@@ -310,8 +311,8 @@ Switches that are checked and refused with exit `2`, before anything is baked:
 | `--charset`, `--fallback` charsets | Every entry must be a preset, a codepoint or a range |
 | `--preset` | Must name a preset (see 5) |
 
-A value that fails a toggle, number, choice or extent check is refused with `Studio: '<value>' is not a value
-'--<name>' takes`. The check covers a preset's values too.
+A value that fails a toggle, number, choice, extent or colour check is refused with `Studio: '<value>' is not a
+value '--<name>' takes`. The check covers a preset's values too.
 
 ---
 

@@ -14,7 +14,7 @@ Studio bake Art/Knight/Knight.fbx Content/Knight/Knight.mdl --once Attack,Death
 
 | File | Written | Holds | Engine type |
 |---|---|---|---|
-| `Knight.mdl` | always, last | JSON manifest naming everything else, with the materials inline | `ZyRender::Model3D` |
+| `Knight.mdl` | always, last | JSON manifest naming everything else, each material inline or by the address of its `.mtl` (10.5) | `ZyRender::Model3D` |
 | `Knight.msh` | always | Vertex and index buffers, attribute bindings, levels of detail, bounds | `ZyGraphic::Mesh` |
 | `Knight.skl` | when the scene is skinned | The bone table | `ZyRender::Skeleton3D` |
 | `Knight.<Clip>.anm` | one per clip, when skinned | One clip's sampled motion | `ZyRender::Animation3D` |
@@ -31,7 +31,7 @@ older manifest pointing at newer files, if a later file fails to write.)
 ## 2. The pipeline
 
 ```
-FBX ──ufbx──► Scene (triangles, materials, joints, clips) ──weld──► tangents ──► LOD reduce ──► shadow weld ──► order ──► pack ──► write
+FBX ──ufbx──► Scene (triangles, materials, joints, clips) ──► tangents ──weld──► LOD reduce ──► shadow weld ──► order ──► pack ──► write
 ```
 
 1. **Read.** ufbx loads the scene right-handed, Y-up, and mirrors a left-handed source on the way in. It converts
@@ -39,14 +39,16 @@ FBX ──ufbx──► Scene (triangles, materials, joints, clips) ──weld�
    and with `--no-rig` neither are the animation curves. Studio then mirrors Z itself (the engine's handedness),
    which also turns the source's counter-clockwise fronts into the engine's clockwise ones.
 2. **Flatten.** Every mesh instance of every node is placed in world space and merged into one mesh. Faces are
-   triangulated and grouped by material, one run per material the faces use.
+   triangulated and grouped by material, one run per material the faces use. With `--library` each material is
+   then matched to its file (10.5), and with `--fold` the materials alike are folded into shared runs (10.6).
 3. **Rig and clips.** Bones are gathered from the skin, and every animation stack is resampled near `--rate`.
-4. **Weld.** Identical corners of one material are merged into one vertex (meshoptimizer). A triangle that then
+4. **Tangents.** Generated for every corner when `--tangents` is on and `Tangent` is requested (5.5).
+5. **Weld.** Identical corners of one material are merged into one vertex (meshoptimizer). A triangle that then
    repeats another corner for corner, or has two corners alike, is dropped (6.6).
-5. **Tangents.** Generated after the weld when `--tangents` is on and `Tangent` is requested (5.5).
 6. **Levels of detail.** Each reduced level is made from the one before over the same vertex buffer, and kept only
    when it passes two checks (6.4).
-7. **Shadow weld.** Every level gets caster runs, in which corners a shadow cannot tell apart are merged (6.4).
+7. **Shadow weld.** What each level casts is welded, corners a shadow cannot tell apart sharing one vertex, and
+   with `--cast` gathered into fewer runs (6.4).
 8. **Order.** Each run's indices are ordered for the vertex cache, and its clusters are then drawn front to back so
    less of the model is shaded twice (6.6). The vertices are numbered by first use from the coarsest level up, so
    every coarser level reads a prefix of the vertex buffer.
@@ -73,16 +75,22 @@ From `Application/Source/Usage.hpp` and `Model::Profile`:
 | `--normals` | `Normals` | on | Generate normals where the scene carries none |
 | `--tangents` | `Tangents` | on | Generate the tangents normal maps are read through (5.5). `--no-tangents` writes none |
 | `--rig` | `Rig` | on | Carry the skin and its clips across. `--no-rig` bakes a rigged source as a static prop |
+| `--packed` | `Packed` | off | Store normals and tangents in 16 bits a component and the skin in 8 (5.6) |
 | `--lod <n>` | `Details` | `3` | Reduced levels after the full mesh, `0` to `3` |
 | `--coverage <list>` | `Details[].Coverage` | `0.03,0.015,0.0075` | View-height share each level is kept down to, by commas (6.3) |
 | `--drift <pixels>` | `Drift` | `1` | Pixels a level may stray on a 1080-line view before a finer one is drawn. `0` keeps the coverages (6.3) |
 | `--density <n>` | `Density` | `64` | Pixels one unit covers where the model is seen nearest, to warn of a mesh too dense. `0` for no warning (6.5) |
 | `--once <names>` | `Once` | none | Clips that play once and hold, by baked (cleaned) name, by commas. All others loop |
+| `--library <folder>` | `Library` | none | Folder of `.mtl` files a material is matched in by name (10.5). Needs `--mount` |
+| `--mount <address>` | `Mount` | none | Address the engine reaches that folder by, such as `Resources://Material/PBR`. Needs `--library` |
+| `--fold <names>` | `Fold` | none | Material parameters a draw hands per vertex, by commas. Materials alike in the rest share one run (10.6). Needs `--packed` |
+| `--cast <names>` | `Cast` | none | Material parameters a shadow pass reads, by commas. Materials that carry none of them cast as one run (6.4) |
 
 Wrong values exit `2`: a switch that takes a number given anything else, an `--interpolation` that is not one of
-the four (`'<x>' is not a value '--interpolation' takes`), a bad `--attributes`, and `--lod` above 3
-(`'--lod' goes from 0 to 3, which <n> is not`). A non-positive `--scale` or `--rate`, or a negative `--units`, fails
-the bake (exit `1`).
+the four (`'<x>' is not a value '--interpolation' takes`), a bad `--attributes`, `--lod` above 3
+(`'--lod' goes from 0 to 3, which <n> is not`), and `--library` without `--mount` or the other way round. A
+non-positive `--scale` or `--rate`, a negative `--units`, or a `--fold` without `--packed` and a `Normal`
+attribute, fails the bake (exit `1`).
 
 ---
 
@@ -184,21 +192,39 @@ stride (the size of its stream's record) and byte offset.
 
 ### 5.4 Indices
 
-Indices are 16-bit when the baked mesh (welded, then split for its tangents) has 65535 vertices or fewer, 32-bit
-otherwise (the mesh's `Extended` property).
+Indices are 16-bit when the welded mesh has 65535 vertices or fewer, 32-bit otherwise (the mesh's `Extended`
+property).
 
 ### 5.5 Tangents
 
 Tangents are always generated when they are written, the way MikkTSpace weighs them, since that is what normal maps
-are baked against. They are built after the weld from the normals and the first UV set (`Tangent::Generate`):
+are baked against. They are built ahead of the weld from the normals and the first UV set (`Tangent::Generate`):
 
-- Each corner gets its own frame. A vertex whose corners disagree on the tangent or its sign is split into one
-  vertex per frame, as on either side of a mirrored UV seam.
+- Each corner gets its own frame. The weld then merges only corners whose frames agree, so a vertex is kept once
+  per frame, as on either side of a mirrored UV seam.
+- A triangle the source repeats weighs once per copy in the frames of its corners, since the weld drops the
+  repeats afterwards (6.6).
 - A corner whose texture coordinates pin no direction takes any direction across its normal.
 - The sign in W is turned over from what MikkTSpace gives, because the engine winds its fronts clockwise.
 
 Tangents need normals and a first UV set, both requested in `--attributes`. A scene that lacks either bakes no
 tangent stream. Bake normal maps against MikkTSpace tangents, which most tools use by default.
+
+### 5.6 `--packed`
+
+`--packed` stores the unit vectors and the skin in fewer bits, below what a vertex shows on screen. Every other
+attribute is stored as in 5.1.
+
+| Attribute | Stored as | Size |
+|---|---|---|
+| `Normal` | `SIntNorm16x4`, the fold slot in W (10.6) | 8 |
+| `Tangent` | `SIntNorm16x4`, the bitangent sign in W | 8 |
+| `BlendIndices` | `UInt8x4` | 4 |
+| `BlendWeights` | `UIntNorm8x4` | 4 |
+
+The default list then takes 48 bytes a vertex in place of 68, or 40 in place of 52 without a skin. A packed skin
+names at most 256 bones (`Layout::kPackedJoints`), and a rig with more fails the bake:
+`a packed skin names 256 bones at most, and this one has <n>`.
 
 ---
 
@@ -264,8 +290,9 @@ level may stray by its own error limit, less what the levels before it strayed a
 - The reduction weighs positions and normals. A unit normal weighs half the mesh's extent. Texture coordinates and
   vertex colours are not weighed. A mesh with no normals is reduced by its positions alone.
 - Hard edges do not stop it. It never collapses across a seam a triangle cannot straddle, which is where one
-  material meets another, where either UV set splits, or where the tangent sign flips at a mirrored seam. It may
-  still shorten such a seam along its length, so seams between materials do not crack and UV charts do not tear.
+  material meets another, folded into one run or not (10.6), where either UV set splits, or where the tangent sign
+  flips at a mirrored seam. It may still shorten such a seam along its length, so seams between materials do not
+  crack and UV charts do not tear.
 - Small loose parts may be dropped whole. A skinned mesh is kept regular, since a sliver bends badly between its
   bones.
 
@@ -284,21 +311,29 @@ limit allows.
 So a model may have fewer levels than the profile asks for. A model made of small loose parts (a chain, a bush of
 cards) keeps them, because a level that drops them leaves too much of the surface out.
 
-Reduced levels share the full mesh's vertex buffer. Each adds its own index runs, one per material it still shows.
+Reduced levels share the full mesh's vertex buffer. Each adds its own index runs, one per material it still shows,
+or one per fold of several (10.6).
 
 A level whose error held it above its target share also gets **caster** runs for shadow maps. They are a further
 reduction of that level toward the same target, which weighs no normals and may stray three times as far
 (`kLoose`). They pass the same two checks against that looser limit. A level that gets no such reduction casts the
 triangles it draws.
 
-What a level casts is then **welded for shadows**. Corners alike in position, first texture coordinates and skin
-share one vertex there, whatever their normals, tangents and colours, so a shadow map runs fewer vertices on a
-model with hard edges. A looser caster is welded in place. A level that casts what it draws gets a welded copy of
-its runs, so every level ends up with caster runs and such a level holds its indices twice. A flat-shaded prop or
-building runs a quarter to two thirds fewer shadow vertices this way. A smooth or skinned model gains little.
+What a level casts is then **welded for shadows**. Corners alike in position, first texture coordinates, skin and
+fold slot share one vertex there, whatever their normals, tangents and colours, so a shadow map runs fewer vertices
+on a model with hard edges. A looser caster is welded in place. A level that casts what it draws gets a welded copy
+of its runs, and so holds its indices twice. When that copy comes out index for index what the level draws, the
+level keeps no caster runs at all, and the engine casts the runs it draws. A flat-shaded prop or building runs a
+quarter to two thirds fewer shadow vertices this way. A smooth or skinned model gains little.
+
+With `--cast <names>`, the casters of **plain** materials are gathered into one run per level. A material is plain
+when its definition (10.6) carries none of the named parameters and names no technique of its own. Name the
+parameters the shadow pass of your technique reads, as in `--cast Cutout,Sheet,Sway`. Every material that pass
+draws the same way then casts in one draw, under the first plain material of the level, and every other material
+keeps a caster run of its own.
 
 A caster run is therefore meant for a depth-only pass that reads position, the first texture coordinates (for a
-cutout) and skin. Its other attributes are those of whichever corner the weld kept.
+cutout), skin and the fold slot. Its other attributes are those of whichever corner the weld kept.
 
 The bake log reports each level:
 
@@ -307,7 +342,7 @@ Model:     level 1 keeps 1043 triangles (24%) above 1% coverage, and casts 812
 ```
 
 (Numbers illustrative; the coverage is printed as a whole percentage. A welded copy casts as many triangles as its
-level draws, so it shows as the same number.)
+level draws, and so does a level that keeps no casters, so both show the same number.)
 
 ### 6.5 Warnings
 
@@ -368,8 +403,8 @@ Limits:
 
 In a rigged scene, a mesh no skin binds (a helmet or a sword parented to a bone) follows the nearest bone above it,
 placed against that bone as it was bound. A mesh with no bone above it, and a skinned vertex no weight reaches,
-follow the root bone. Weights are stored as 16-bit fractions, and any rounding left over goes to the heaviest weight,
-so the four always sum to exactly one.
+follow the root bone. Weights are stored as 16-bit fractions, 8-bit with `--packed`, and any rounding left over goes
+to the heaviest weight, so the four always sum to exactly one.
 
 A bone whose children compensate its scale is sampled with that compensation, since ufbx folds it into the nodes it
 reads. ufbx splits such a bone's scale onto a helper node, which then holds the weight and becomes the bone under
@@ -413,7 +448,7 @@ bakes no clips, even when its nodes are animated. Bake rigid animation with a sk
 | `Step` | Holds the previous sample | 1x |
 | `Linear` (default) | Straight line | 1x |
 | `Cubic` | Catmull-Rom spline through the neighbouring samples, at no extra storage | 1x |
-| `Hermite` | Hermite spline through the source's own slope at each sample | 3x (value plus two tangents per sample) |
+| `Hermite` | Hermite spline through the source's own slope at each sample | 2x (value plus one tangent per sample) |
 
 `Cubic` is the cheap way to smooth a low `--rate`. `Hermite` follows the source curves most closely.
 
@@ -431,8 +466,10 @@ The file is `<model stem>.<clip name>.anm`.
 against the **cleaned** clip names, case-sensitively: write `--once Armature_Attack`, not `Armature|Attack`. A name
 that matches no clip logs `'--once' names 'x', which no clip of the scene is called` and is otherwise ignored.
 
-The manifest also accepts `"Repeat": "Mirror"` (ping-pong) and a per-clip `"Rate"` speed factor, which Studio never
-writes. Edit the manifest to use them (see 9).
+The manifest also accepts `"Repeat": "Mirror"` (ping-pong) and a per-clip `"Rate"` speed factor, which no scene
+states, so a first bake writes neither. Edit the manifest to use them (see 9). A bake over that manifest keeps
+each clip's `"Rate"` and a `"Repeat"` of `Mirror`, matched by clip name. Everything else about a clip is written
+again.
 
 ---
 
@@ -472,12 +509,14 @@ Four-space indented JSON:
 |---|---|---|
 | `Mesh` | always | The `.msh`, relative to the manifest |
 | `Skeleton` | when skinned | The `.skl`. A manifest without one is static geometry |
-| `Materials` | always | One entry per material the faces use, in the order primitives index them (10.4) |
+| `Materials` | always | One entry per material the faces use, in the order primitives index them (10.4). An inline object, or the address of a library file as a string (10.5) |
 | `Clips` | when there are clips | `Name`, `Path`, `Repeat` (`Loop` or `Once`) |
 
-What the engine's `MDLLoader` reads besides: a `Materials` entry may be a **string**, the path of a `.mtl` file,
-instead of an inline object; and a clip may carry `"Rate"`, a playback speed factor (default 1, never below 0).
-`"Repeat"` takes `Once`, `Loop` or `Mirror`.
+What the engine's `MDLLoader` reads besides: a clip may carry `"Rate"`, a playback speed factor (default 1, never
+below 0), and `"Repeat"` takes `Once`, `Loop` or `Mirror`. A bake over the manifest keeps both (8.5).
+
+`Materials` is written again by every bake, from the scene and the library, so anything typed into it by hand is
+lost. Keep a material you tune in a library file and name the scene's material after it (10.5).
 
 The materials are covered in `materials.md`.
 
@@ -534,8 +573,9 @@ as separate textures reads them as baked. A technique that expects them packed i
 roughness, G metalness, B occlusion) does not read the separate entries. In that case:
 
 1. Pack the maps into one texture with `pack` and channel splicing (`trackers.md`, section 6).
-2. Edit the manifest's material: remove the separate `Images`/`Samplers` entries, add one under the name the
-   technique declares, and adjust `Parameters` to the technique's names.
+2. Write a `.mtl` that binds the packed texture under the name the technique declares, with `Parameters` under
+   the technique's names. Keep it in a library folder under the scene material's name, and bake with `--library`
+   and `--mount` (10.5). The manifest then lists that file in place of the separate slots.
 
 The slot names are also the sampler and parameter names. They must match what your technique declares, or the
 material binds nothing.
@@ -548,6 +588,69 @@ material binds nothing.
   still draws, under that one entry.
 - At most 255 materials (`Scene::kMaxMaterials`), counting only those faces use. Faces past them are dropped with
   `the faces use more than 255 materials and the <n> triangles past them are dropped`.
+- With `--fold`, the order is the scene's only between runs. The materials of one run sit together (10.6).
+
+### 10.5 A library of material files
+
+```sh
+Studio bake Art/Knight/Knight.fbx Content/Knight/Knight.mdl \
+    --library Content/Material/PBR --mount Resources://Material/PBR
+```
+
+`--library <folder>` names a folder of `.mtl` files, and `--mount <address>` the address the engine reaches that
+folder by. Each is refused without the other:
+`'--library' and '--mount' go together, one being the folder and the other its address`.
+
+A scene material named `N` matches the file `<library>/<S>.mtl` when it exists. `S` is `N` with every space and
+every character in `/ \ : | < > " ? *` turned into `_`, the way a clip name is cleaned (8.4). The manifest lists a
+matched slot as the string `"<mount>/<S>.mtl"` in place of an inline object. A material with no file of its name
+stays inline, and so does one with no name.
+
+```json
+"Materials": [
+    "Resources://Material/PBR/Steel.mtl",
+    { "Images": { "Albedo": { "Path": "Knight_Albedo.tex" } } }
+]
+```
+
+So a slot is pointed at a material file by **naming the material** in the scene after a library entry, never by
+typing a path into the manifest. Every bake writes the materials again, and the next one would replace that path.
+
+A matched file is the whole material. Nothing the scene states for it (images, constants) is written, and the
+file's own paths are the engine's to resolve (`materials.md`). A matched file that is not a JSON object is still
+listed by its address, with the warning
+`'<path>' cannot be read as a material, so it folds with none and casts apart`.
+
+### 10.6 Folding materials into one draw
+
+```sh
+Studio bake Art/Town/House.fbx Content/Town/House.mdl --packed \
+    --library Content/Material/PBR --mount Resources://Material/PBR --fold Layer,Albedo,Emission
+```
+
+`--fold <names>` lists the material parameters a draw can hand per vertex in place of per draw call. A material's
+**definition** is its inline object, or the JSON of its library file when it matches one (10.5). Two materials
+fold when their definitions hold the same images, samplers and parameters once the named parameters are left out,
+and neither names a technique of its own (a non-empty `"Technique"` object). With `--cast` as well, a plain
+material folds only with plain ones (6.4).
+
+- Folded materials share **one run**: one primitive in every level of the mesh, drawn in one call.
+- A run folds at most 8 materials (`Indexer::kFold`). A ninth alike starts another run.
+- The material table is laid run after run. Each run opens with its **lead**, the earliest of its materials in
+  the scene's order, and the runs follow the order of their leads. The table still lists every material, so a
+  folded model lists more materials than its mesh has primitives at level 0, which is how a renderer tells one.
+- Each vertex carries its material's place in its run, its **slot**, from 0 for the lead to 7. A material that
+  folds with none is a lead, at slot 0.
+
+The slot is written into the fourth component of the packed normal as a whole 16-bit number, which a shader that
+reads the normal as `SIntNorm16x4` gets back as `uint(Normal.w * 32767.0 + 0.5)`. So `--fold` needs `--packed`
+and a `Normal` attribute, which the scene has to carry and `--attributes` has to name, and is refused without
+them: `'--fold' writes into a packed normal, so it needs '--packed' and a 'Normal' attribute`. A mesh packed
+without `--fold` reads 0 there, the lead. An unpacked mesh is written as before.
+
+The renderer has to do its half: hand the named parameters of every material of a run with the one draw, and pick
+a vertex's row by its slot. A renderer that draws one material a primitive shows every folded material as its
+lead, so leave `--fold` off for it.
 
 ---
 
@@ -568,6 +671,7 @@ struct Profile final
     Bool              Normals    = true;
     Bool              Tangents   = true;
     Bool              Rig        = true;
+    Bool              Packed     = false;
     Real32            Rate       = 30.0f;
     Interpolation     Blend      = Interpolation::Linear;
     Sequence<Str>     Once;
@@ -575,6 +679,10 @@ struct Profile final
     Sequence<Detail>  Details    = StandardDetail();
     Real32            Drift      = 1.0f;
     Real32            Density    = 64.0f;
+    Str               Library;
+    Str               Mount;
+    Sequence<Str>     Fold;
+    Sequence<Str>     Cast;
 
     Bool Wants(ZyGraphic::VertexSlot Slot) const;
     static Sequence<Channel> Standard();
@@ -616,10 +724,11 @@ The in-memory `Bake` takes `Name`, the stem the manifest uses for the mesh, skel
 |---|---|
 | `Importer::Import(Scheduler, Source, Type, Profile)` | Read an FBX into a `Scene` |
 | `Scene` | Vertices, indices, surfaces, materials, joints, clips; `Describe(VertexSlot)`, `Retarget(Path)`, `Identify(Name)` |
-| `Indexer::Unify(Scene)` | Weld within each material and drop repeated triangles |
-| `Indexer::Shadow(Scene, Levels)` | Weld what each level casts for shadows |
+| `Indexer::Fold(Scene)` | Fold the materials alike into shared runs, and tell each vertex its slot |
+| `Indexer::Unify(Scene)` | Weld within each run and drop repeated triangles |
+| `Indexer::Shadow(Scene, Levels)` | Weld what each level casts for shadows, and gather the casters of plain materials |
 | `Indexer::Optimize(Scheduler, Scene, Levels)` | Order runs for the vertex cache and for overdraw, and vertices from the coarsest level up |
-| `Tangent::Generate(Scene)` | Tangents from the normals and first UV set, splitting vertices whose corners disagree |
+| `Tangent::Generate(Scene)` | A tangent frame for every corner from the normals and first UV set, ahead of the weld |
 | `Simplifier::Generate(Scheduler, Scene, Details, Drift)` | Levels of detail, their checks and their shadow casters |
 | `Layout::Pack(Scene, Attributes)` | Streams, bindings and index width |
 | `Exporter::ExportMesh`, `ExportSkeleton`, `ExportAnimation`, `ExportModel` | The four writers |
@@ -633,12 +742,16 @@ The in-memory `Bake` takes `Name`, the stem the manifest uses for the mesh, skel
 | Model a hundred times too big or small | Source units kept (`--units 0`) | `--units 1` |
 | Outputs appeared next to the FBX | No destination given | Name a `.mdl` destination, or an `--output` folder |
 | Textures missing at runtime | Texture bakes not beside the manifest, or named differently | Bake each to `<image stem>.tex` in the manifest's folder |
-| Shader shows no roughness or metal | It reads a packed texture, Studio wrote separate slots | Pack the maps and edit the manifest (10.3) |
+| Shader shows no roughness or metal | It reads a packed texture, Studio wrote separate slots | Pack the maps and name the material after a library `.mtl` (10.3) |
+| A hand edit to the manifest's materials is gone | Every bake writes the materials again | Keep the material in a library `.mtl` and name the scene's material after it (10.5) |
+| `'--library' and '--mount' go together` | One was typed without the other | Type both |
+| `'--fold' writes into a packed normal` | `--fold` without `--packed`, or without a `Normal` attribute | Add `--packed`, and keep `Normal` in `--attributes` |
+| Every folded material draws like the first of its run | The renderer does not read the slot | Bake without `--fold` for that renderer (10.6) |
 | No clips, no skeleton | No skin deformer, or `--no-rig` | Bind the mesh to a skin |
 | `--once` had no effect | The name was the raw take name | Use the cleaned name (`Armature_Attack`) |
 | A clip from another file moves nothing | Bone names differ, or were renamed for duplicates | Keep bone names unique and identical across files |
 | Jerky motion at a low rate | `Linear` between sparse samples | Raise `--rate`, or `--interpolation Cubic` |
-| Large `.anm` files | `Hermite` triples every changing sample | Use `Cubic` or `Linear` |
+| Large `.anm` files | `Hermite` doubles every changing sample | Use `Cubic` or `Linear` |
 | Vertex buffer larger than expected | `Color0` is always written | `--attributes` without `Color0` |
 | Separate parts lost their own transforms | Every node is flattened into one mesh | Export parts as separate files |
 | Fewer levels than `--lod` asked for | A level shed less than a quarter of the one before, or left more than 5% of the surface out | Nothing to fix. The level before stands in. Loosen `Details[].Error` from code for coarser levels |
@@ -656,11 +769,11 @@ The in-memory `Bake` takes `Name`, the stem the manifest uses for the mesh, skel
 | Path | Holds |
 |---|---|
 | `Library/Model/Source/Model/Profile.hpp`, `Profile.cpp` | Settings, the default attribute and detail tables, switch reading |
-| `Library/Model/Source/Model/Baker.hpp`, `Baker.cpp` | The pipeline, clip naming, clip bounds, the stall and density warnings, file writing |
+| `Library/Model/Source/Model/Baker.hpp`, `Baker.cpp` | The pipeline, the material library, clip naming, clip bounds, the stall and density warnings, file writing |
 | `Library/Model/Source/Model/Scene.hpp`, `Scene.cpp` | The in-memory scene, attribute encodings, texture renaming |
 | `Library/Model/Source/Model/Import/FBX.hpp`, `FBX.cpp` | ufbx reading, axes, materials, rig, clip resampling |
-| `Library/Model/Source/Model/Process/Indexer.cpp` | Welding, dropped triangles, the shadow weld, draw order and vertex order |
-| `Library/Model/Source/Model/Process/Tangent.cpp` | Tangent generation and vertex splitting |
+| `Library/Model/Source/Model/Process/Indexer.cpp` | Folding, welding, dropped triangles, the shadow weld, draw order and vertex order |
+| `Library/Model/Source/Model/Process/Tangent.cpp` | Tangent generation |
 | `Library/Model/Source/Model/Process/Simplifier.cpp` | Levels of detail, their checks and shadow casters |
-| `Library/Model/Source/Model/Process/Layout.cpp` | Stream packing, index width, weight rounding |
+| `Library/Model/Source/Model/Process/Layout.cpp` | Stream packing, packed storage, index width, weight rounding |
 | `Library/Model/Source/Model/Export/Exporter.cpp` | The `.msh`, `.skl`, `.anm` and `.mdl` writers |

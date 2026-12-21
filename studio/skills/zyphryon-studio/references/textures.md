@@ -63,7 +63,7 @@ Three rules come from the engine's formats:
 
 | Limit | Value | Error |
 |---|---|---|
-| Side of a source | 65535 pixels | `exceeds the 65535 pixel limit` |
+| Side of a source | 65535 pixels | `failed to read source image header` or `failed to decode source image`, with the decoder's own reason |
 | Working canvas | width x height x 16 bytes must fit in 32 bits (about 16384 x 16384) | `too large to work on` |
 | Slices in one texture | 65535 | `more than the 65535 one texture can hold` |
 | Payload | 4 GiB | `past what one texture can hold` |
@@ -98,7 +98,7 @@ These apply to `bake`, `pack` and `build`, and to `normal` and `relief` when the
 | `--compressed` | `Compress` | on | LZ4-compress the payload when that comes out smaller |
 | `--linear` | `Linear` | **on** | Read the source as linear values. `--no-linear` reads it as sRGB colour art |
 | `--layered` | `Layered` | off | Write a lone 2D image as a one-slice `Texture2DArray` |
-| `--transparent` | `Opacity` | off | Alpha is opacity. Mips weigh colour by alpha, and an atlas fills clear texels with the nearest visible colour (3.4) |
+| `--transparent` | `Opacity` | off | Alpha is opacity. Clear texels take the nearest visible colour, and mips weigh colour by alpha (3.4) |
 | `--cutoff <alpha>` | `Cutoff` | `0` (off) | The alpha an alpha test cuts at. Every mip level keeps the share of texels that pass it (3.4) |
 | `--normal` | `Normal` | off | The texels are tangent-space normals, renormalised in every mip level (3.4) |
 | `--cube <c>x<r>` | `Cube` | none | `bake` only: cut the source into six cube faces, a grid counted in faces |
@@ -149,13 +149,15 @@ or not.
 
 ### 3.4 Alpha, coverage and normals in the mips
 
-Three switches tell the mip filter what the texels hold. Each is off by default. Apart from the atlas fill under
-`--transparent`, they change only the levels below the base, so they do nothing without `--mipmaps`.
+Three switches tell the mip filter what the texels hold. Each is off by default. Apart from the colour bleed under
+`--transparent`, which rewrites the base level too, they change only the levels below the base, so they do nothing
+without `--mipmaps`.
 
 - **`--transparent`** says alpha is opacity. Each texel's colour is weighed by its alpha, so the colour that fully
-  clear texels hide does not bleed into the visible ones beside them. On an atlas, every fully clear texel inside a
-  region's cell (its extrusion and padding included) also takes the colour of the nearest visible texel, alpha
-  left at 0, so filtering shows no dark fringe. The `sprite` preset turns it on.
+  clear texels hide does not bleed into the visible ones beside them. Every fully clear texel of the base level
+  also takes the colour of the nearest visible texel, alpha left at 0, in a baked image as on every slice of an
+  atlas, so filtering shows no dark fringe with or without mips. A slice with no visible texel is left as it is.
+  The `sprite` preset turns it on.
 - **`--cutoff <alpha>`** is for alpha-tested art such as foliage and fences. Give it the value the shader cuts at,
   for example `0.5`. Each level's alphas are scaled so the share of texels that pass the test stays as near the
   base level's as the level's alphas allow, so the art does not thin out with distance. `0` turns it off.
@@ -317,6 +319,9 @@ The filters, from sharpest to softest:
 | `Scharr` | 3 | 10 | Responds the same in every direction |
 | `Prewitt` | 1 | 1 | Weighs its three rows alike, softest |
 
+A greyscale source is read as grey in every channel, whatever `--format` the output takes, so `Luminance` is its
+height. A one-channel `.tex` source holds its height in red alone, so read it with `--channel Red`.
+
 The output packs the normal into RGB as `n * 0.5 + 0.5` and **keeps the source's alpha**. With `--masked` on, the
 outline of cut-out art reads as the edge of a raised shape. For a fully opaque tiling texture, `--masked` changes
 nothing; add `--wrap` so the edges match.
@@ -327,7 +332,7 @@ nothing; add `--wrap` so the edges match.
 |---|---|
 | none | `<source stem>_normal.png` beside the source |
 | `*.png` | An 8-bit RGBA PNG, values stored as they are (no sRGB curve) |
-| `*.tex` | A native texture. The format defaults to `RGBA8UIntNorm` when `--format` is left out; every texture switch applies |
+| `*.tex` | A native texture. The format defaults to `RGBA8UIntNorm` when `--format` is left out; every texture switch applies. `normal` turns `--normal` on, so its mips are renormalised unless `--no-normal` is typed |
 | anything else | Refused with `'<destination>' is not a destination 'normal' writes`, exit `2` |
 
 A source with several slices (a `.tex` array) can only go to a `.tex` destination, which keeps every slice:
@@ -435,6 +440,7 @@ Headers under `Library/Texture/Source/Texture/`.
 struct Profile final
 {
     struct Extent final { UInt16 Width = 0; UInt16 Height = 0; Bool IsValid() const;
+                          static Bool   Parse(Text Value, Ref<Extent> Output);
                           static Extent From(ConstRef<Environment> Environment, Text Name); };
 
     ZyGraphic::TextureFormat Format   = ZyGraphic::TextureFormat::Unspecified;
@@ -450,12 +456,16 @@ struct Profile final
 
     ZyGraphic::TextureLayout GetLayout(ZyGraphic::TextureLayout Layout) const;
     static Profile From(ConstRef<Environment> Environment);
+    static Profile From(ConstRef<Environment> Environment, ConstRef<Profile> Base);
 };
 ```
 
-`Profile::From` reads an unknown `--format` as `Unspecified`, and `Extent::From` logs a malformed extent and leaves
-it unset. The command line checks both cases itself and refuses them. A host reading formats from its own UI should
-do the same.
+The second `From` starts from `Base` in place of the defaults, so a switch left out keeps what `Base` holds. `build`
+reads a tracker's settings that way.
+
+`Profile::From` reads an unknown `--format` as `Unspecified`, and `Extent::From` leaves a malformed extent unset
+without a word. The command line checks both cases itself and refuses them, the extent with the same
+`Extent::Parse`. A host reading either from its own UI should do the same.
 
 ### 11.2 `Texture::Baker`
 
@@ -478,9 +488,10 @@ Bool    Bake(Text Source, Text Destination, ConstRef<Profile> Profile) const;
 |---|---|
 | `Importer::Import(ConstSpan<Byte>, Text Type, ConstRef<Profile>)` | Decode bytes into a `Surface` |
 | `Exporter::Export(Scheduler, Slices, Layout, Profile)` | Write bitmaps as `.tex` bytes |
-| `Exporter::Prepare(Scheduler, Bitmap, UInt8 Levels, TextureFormat)` | Mip, convert and block-encode one slice for a live upload, without the file wrapper, with a default profile's mip filter |
+| `Exporter::Prepare(Scheduler, Bitmap, UInt8 Levels, TextureFormat, Profile)` | Mip, convert and block-encode one slice for a live upload, without the file wrapper, filtered as the profile says |
 | `Exporter::IsSupported(TextureFormat)` | Whether a format can be written |
-| `Encoder::IsSupported`, `Encoder::GetSource` | Whether a block format has an encoder, and the plain format it packs from |
+| `Encoder::IsSupported`, `Encoder::GetSource` | Whether a block format has an encoder, and the plain format it packs from, which is the format itself when it has none |
+| `Baker::Store(Path, Bytes)` | Write a file, creating its folder |
 | `Slicer::Describe(Columns, Rows)`, `Slicer::Divide(Bitmap, W, H)`, `Slicer::Slice(Bitmap, Layout)` | Cube and grid cutting |
 | `Resampler::Resize(Canvas, W, H)`, `Resampler::Mipmap(Scheduler, Bitmap, Levels, Format, Profile)` | Area-weighted resize of a canvas, and a mip chain written in a format, filtered as the profile says |
 | `Transcoder::Transcode(Bitmap, Format)`, `Transcoder::Convert(Source, From, Target, To, Texels)` | Convert between plain formats, colour space included, a bitmap or a run of texels |

@@ -2,8 +2,9 @@
 
 This chapter covers the material JSON the engine reads: as a standalone `.mtl` file, or inline in a model manifest.
 Studio writes materials in two places. The model bake writes one per FBX material the faces use inside the
-`.mdl`. The `Studio_Material` library (`Studio::Material::Document`) reads and writes `.mtl` files for a tool or
-editor. The command line has no material command; write `.mtl` files by hand or through the library.
+`.mdl`, or lists the `.mtl` of a library in its place. The `Studio_Material` library
+(`Studio::Material::Document`) reads and writes `.mtl` files for a tool or editor. The command line has no material
+command; write `.mtl` files by hand or through the library.
 
 ---
 
@@ -15,10 +16,11 @@ A material is a set of named bindings a technique (the shader) reads:
 - **Samplers**: how each texture is read (filter, address modes), keyed by the same name.
 - **Parameters**: constants (colours, factors, vectors), each under the name the technique declares.
 
-A material does not name its technique. Whatever draws the model picks the technique. Names that the technique
-does not declare are carried but never read.
+A material need not name a technique. Whatever draws the model picks one, unless the material carries a
+`Technique` object, where each key is a name the renderer asks by and each value the path of a technique of the
+material's own. Studio never writes one. Names that the technique does not declare are carried but never read.
 
-The engine's `ZyGraphic::MTLLoader::Parse` reads the three sections. The same function reads a `.mtl` file and an
+The engine's `ZyGraphic::MTLLoader::Parse` reads these sections. The same function reads a `.mtl` file and an
 inline entry of a model manifest's `Materials` array.
 
 ---
@@ -123,26 +125,42 @@ array, in the FBX's order. A material no face uses is left out. Faces that name 
 
 ### 3.1 Matching your technique
 
-The slot names are fixed. If your technique declares other names, or reads packed maps, edit the manifest after each
-bake (or keep a shared `.mtl`, see 3.2):
+The slot names are fixed. If your technique declares other names, or reads packed maps, write the material as a
+`.mtl` of your own and have the bake list it (3.2). In that file:
 
-- Rename keys to the technique's names.
-- Replace separate `Roughness`, `Metallic` and `Occlusion` images with one packed texture (made with `pack` and
-  channel splicing, `trackers.md` section 6) under the name the technique reads.
-- Drop entries the technique never reads.
+- Name each key as the technique does.
+- Bind one packed texture (made with `pack` and channel splicing, `trackers.md` section 6) under the name the
+  technique reads, in place of separate `Roughness`, `Metallic` and `Occlusion` images.
+- Leave out what the technique never reads.
 
-A re-bake writes the manifest again and loses hand edits. Script the edit, or point the manifest at a `.mtl`.
+Every bake writes the manifest's materials again, so an edit made in the manifest itself is lost.
 
-### 3.2 A manifest entry may be a path
+### 3.2 A manifest entry may be an address
 
 `MDLLoader` accepts a string in place of an inline object. The string is loaded as a `.mtl`:
 
 ```json
-"Materials": [ "Materials/Barrel.mtl", "Materials/Iron.mtl" ]
+"Materials": [ "Resources://Material/PBR/Barrel.mtl", "Resources://Material/PBR/Iron.mtl" ]
 ```
 
-Then hand edits live in the `.mtl` files. The order still follows the material slots the primitives index, which is
+The bake writes such an entry itself. Keep the `.mtl` files in one folder, the library, each named after the scene
+material it draws, and bake with `--library <folder>` and `--mount <address>`, the address the engine reaches that
+folder by (`models.md` 10.5):
+
+```sh
+Studio bake Art/Props/Barrel.fbx Content/Props/Barrel.mdl \
+    --library Content/Material/PBR --mount Resources://Material/PBR
+```
+
+A scene material named `Iron` is then listed as `Resources://Material/PBR/Iron.mtl` when
+`Content/Material/PBR/Iron.mtl` exists, and written inline when it does not. So a slot is pointed at a file by
+naming the material after a library entry, never by typing the address into the manifest, which the next bake
+would write over. Hand edits live in the `.mtl` files, which no bake writes.
+
+The bake also reads those files to tell which materials can share a draw (`--fold`, `models.md` 10.6) and a
+shadow draw (`--cast`, `models.md` 6.4). The order still follows the material slots the primitives index, which is
 the FBX's material order with unused materials left out, and the empty entry for faces without a material last.
+With `--fold`, the materials of one run sit together.
 
 ---
 
@@ -251,7 +269,7 @@ says where: `Material: '<path>' is not valid JSON (<reason>, at line <n>, column
 |---|---|---|
 | Texture looks blocky, mips ignored | A sampler entry with no `Filter` reads `Point` | Set `Filter` (`LinearMipLinear` or anisotropic) |
 | A texture or value has no effect | Its name is not one the technique declares | Use the technique's names |
-| Hand edits to a model's materials vanish | The model was baked again | Point the manifest at `.mtl` files, or script the edit |
+| Hand edits to a model's materials vanish | Every bake writes the manifest's materials again | Keep the material as a `.mtl` in a library and name the scene's material after it (3.2) |
 | Colour parameter reads black | `Type` left out, so it was read as `Float` | Give `"Type": "Color"` |
 | `is not valid JSON (..., at line N, column M ...)` | A hand edit broke the file | Fix the JSON at that line and column |
 
@@ -263,7 +281,8 @@ says where: `Material: '<path>' is not valid JSON (<reason>, at line <n>, column
 |---|---|
 | `Library/Material/Source/Material/Document.hpp`, `Document.cpp` | The `.mtl` reader and writer |
 | `Library/Model/Source/Model/Export/Exporter.cpp` | `ExportModel`, the inline materials of a manifest |
+| `Library/Model/Source/Model/Baker.cpp` | Matching a scene's materials to a library |
 | `Library/Model/Source/Model/Scene.hpp` | `Scene::Slot`, the slot names |
 | Engine `Engine/Source/Zyphryon.Graphic/Loader/MTLLoader.cpp` | What the engine reads |
 | Engine `Engine/Source/Zyphryon.Graphic/Loader/Parser.cpp` | Sampler and parameter parsing |
-| Engine `Engine/Source/Zyphryon.Render/Model/Loader/MDLLoader.cpp` | Inline or path materials in a manifest |
+| Engine `Engine/Source/Zyphryon.Render/Model/Loader/MDLLoader.cpp` | Inline or listed materials in a manifest |

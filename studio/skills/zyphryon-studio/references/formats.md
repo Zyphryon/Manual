@@ -111,7 +111,7 @@ A `.tex` is also the body of every font atlas chunk (section 3).
 |---|---|---|
 | Magic | `UInt32` | `ZFNT` |
 | Revision | `UInt16` | `1` |
-| Metrics | `ZyRender::Font::Metrics`, through the engine's `Archive` | Seven `Real32`: `Size`, `Distance`, `Ascender`, `Descender`, `UnderlineOffset`, `UnderlineSize`, `UnderlineThickness` |
+| Metrics | `ZyRender::Font::Metrics`, through the engine's `Archive` | Eight `Real32`: `Size`, `Distance`, `Ascender`, `Descender`, `Gap`, `UnderlineOffset`, `UnderlineSize`, `UnderlineThickness` |
 | Glyphs | `ZyRender::Font::Glyphs` (`Table<UInt32, Glyph>`), through `Archive` | Per codepoint: `Local` and `Atlas` rectangles, `Advance`, `Page` |
 | Chunks | chunk stream | `KERN` (optional), then one `ATLS` per page in page order |
 
@@ -125,6 +125,8 @@ Pages are square. The `Page` of a glyph indexes the `ATLS` chunks in order. A fo
 
 The `Archive` encoding of metrics, tables and their elements is the engine's own serializer. Read it with the
 engine's `Archive` class rather than by offset.
+
+`Gap` was added to the metrics without a new revision, so a `.fnt` baked before it has to be baked again.
 
 Units: everything in metrics, glyph `Local`, `Advance` and kerning is in **em units** (one em = 1.0). `Atlas` is in
 page fractions. `Distance` is in atlas texels.
@@ -200,8 +202,9 @@ Packets are Opus at 48 kHz with `Stride` channels.
 | Primitives | `UInt16` | Primitive count |
 | per primitive | `Mesh::Primitive`, written raw | Draw range (index count, base vertex 0, first index, 1 instance), material slot, level, caster flag |
 
-Primitives are grouped by level, level 0 first. Within a level, its own runs (one per material) come first, then
-its shadow caster runs (`Caster` set). A caster run indexes the same vertices as the rest, and may name fewer of
+Primitives are grouped by level, level 0 first. Within a level, its own runs (one per material, or per fold of
+several with `--fold`) come first, then its shadow caster runs (`Caster` set), when it keeps any. A level with no
+caster runs casts the runs it draws. A caster run indexes the same vertices as the rest, and may name fewer of
 them than the run it stands for, where corners a shadow cannot tell apart were welded. The loader refuses a
 primitive naming a level past `Levels`.
 
@@ -210,15 +213,15 @@ primitive naming a level past `Levels`.
 A compressed block holding the vertex buffer. Streams are laid one after another. Within a stream, each vertex's
 attributes are interleaved in the order the `--attributes` run named them. Element encodings:
 
-| Attribute | Format | Bytes |
-|---|---|---|
-| Position | `Float32x3` | 12 |
-| Normal | `Float32x3` | 12 |
-| Tangent | `Float32x4` (W = bitangent sign) | 16 |
-| TexCoord0, TexCoord1 | `Float32x2` | 8 |
-| Color0 | `UIntNorm8x4` | 4 |
-| BlendIndices | `UInt16x4` | 8 |
-| BlendWeights | `UIntNorm16x4`, summing to exactly 65535 | 8 |
+| Attribute | Format | Bytes | With `--packed` | Bytes |
+|---|---|---|---|---|
+| Position | `Float32x3` | 12 | the same | 12 |
+| Normal | `Float32x3` | 12 | `SIntNorm16x4` (W = the fold slot as a whole number, 0 without `--fold`) | 8 |
+| Tangent | `Float32x4` (W = bitangent sign) | 16 | `SIntNorm16x4` (W = bitangent sign) | 8 |
+| TexCoord0, TexCoord1 | `Float32x2` | 8 | the same | 8 |
+| Color0 | `UIntNorm8x4` | 4 | the same | 4 |
+| BlendIndices | `UInt16x4` | 8 | `UInt8x4` | 4 |
+| BlendWeights | `UIntNorm16x4`, summing to exactly 65535 | 8 | `UIntNorm8x4`, summing to exactly 255 | 4 |
 
 ### 5.3 `IBUF` chunk
 
@@ -277,8 +280,10 @@ Each lane:
 | Scale track | `Vector3[keys]` | |
 | Rotation track | `Quaternion[keys]` | |
 
-With `Hermite` and a component that is not fixed, its values are followed by two more arrays of the same length:
-incoming tangents, then outgoing tangents (Studio writes the same slope for both). Tangents are per second.
+With `Hermite` and a component that is not fixed, its values are followed by one more array of the same length, the
+tangent at each sample, which the loader reads as both the one arriving and the one leaving. Tangents are per second.
+A `Hermite` clip baked when two tangent arrays followed the values reads wrong under the same revision and has to be
+baked again.
 
 The loader refuses a lane with rate 0 or no samples, a bone repeated by two lanes, or a truncated track.
 
@@ -301,11 +306,11 @@ JSON, four-space indented. Full description in `models.md` section 9.
 |---|---|---|---|
 | `Mesh` | string | yes | The `.msh`. A manifest without it is refused |
 | `Skeleton` | string | no | The `.skl`. Absent means static geometry |
-| `Materials` | array of objects or strings | no | Inline materials, or `.mtl` paths, in slot order |
+| `Materials` | array of objects or strings | no | Inline materials, or the addresses of `.mtl` files (written with `--library`), in slot order |
 | `Clips[].Name` | string | yes per clip | The name a game asks for, hashed for lookup |
 | `Clips[].Path` | string | yes per clip | The `.anm` |
 | `Clips[].Repeat` | `Once`, `Loop`, `Mirror` | no, `Loop` | How the clip repeats |
-| `Clips[].Rate` | number | no, `1` | Playback speed factor, never below 0 (never written by Studio) |
+| `Clips[].Rate` | number | no, `1` | Playback speed factor, never below 0 (kept by a bake over the manifest, never written otherwise) |
 
 ---
 

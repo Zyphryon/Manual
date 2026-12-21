@@ -88,7 +88,9 @@ Open `Knight.mdl`. Rename the clips to the names your game asks for. Keep `Path`
 ]
 ```
 
-A re-bake writes the manifest again. Keep this edit in a script, or rename the takes in the FBX instead.
+A re-bake writes the manifest again. It keeps a clip's `Rate`, and a `Repeat` of `Mirror`, under the name the bake
+gives the clip, so a clip renamed here loses them with its name. Rename the takes in the FBX instead, or keep the
+renaming in a script.
 
 ### 1.6 Check
 
@@ -265,7 +267,7 @@ Get-ChildItem Art/Audio/Effects -Filter *.wav | ForEach-Object {
 ## 5. A packed surface map for a model
 
 **Goal:** one texture holding roughness in R, metalness in G and occlusion in B, for a technique that reads them
-packed, and a manifest that binds it.
+packed, and a material file that binds it, which the manifest lists.
 
 ### 5.1 Pack the first map as a one-slice array
 
@@ -305,25 +307,37 @@ Keep it linear: these are data, not colour. Name the format: a greyscale first s
 (`R8UIntNorm`), which the `pack` recorded in the tracker, and a one-channel texture would drop the spliced G and B.
 A `--format` typed on `build` replaces the tracker's. `BC7UIntNorm` or `BC1UIntNorm` work too at 2048x2048.
 
-### 5.4 Bind it in the manifest
+### 5.4 Bind it in a material file
 
-In `Knight.mdl`, replace the separate `Roughness`, `Metallic` and `Occlusion` entries (in `Images`, `Samplers` and
-`Parameters`) with one under the name your technique declares, for example `Surface`:
+Write the material into your library folder as `Content/Material/PBR/Knight.mtl`, named after the knight's
+material in the FBX, with the packed texture under the name your technique declares, for example `Surface`:
 
 ```json
-"Images": {
-    "Albedo":  { "Path": "Knight_Albedo.tex" },
-    "Normal":  { "Path": "Knight_Normal.tex" },
-    "Surface": { "Path": "Knight_Surface.tex" }
-},
-"Samplers": {
-    "Surface": { "AddressModeU": "Repeat", "AddressModeV": "Repeat", "AddressModeW": "Repeat", "Filter": "LinearMipLinear" }
+{
+    "Images": {
+        "Albedo":  { "Path": "Resources://Knight/Knight_Albedo.tex" },
+        "Normal":  { "Path": "Resources://Knight/Knight_Normal.tex" },
+        "Surface": { "Path": "Resources://Knight/Knight_Surface.tex" }
+    },
+    "Samplers": {
+        "Surface": { "AddressModeU": "Repeat", "AddressModeV": "Repeat", "AddressModeW": "Repeat", "Filter": "LinearMipLinear" }
+    }
 }
 ```
 
-Or move the whole material into `Content/Knight/Knight.mtl` and make the manifest's entry the string
-`"Knight.mtl"`, so a re-bake of the model does not undo the edit (`materials.md` section 3.2). The path is resolved
-by the engine's content service.
+The paths are the engine's content service's to resolve, so they are written from the mount the textures are
+reached by, not from the manifest's folder.
+
+### 5.5 Bake the model against the library
+
+```sh
+Studio bake Art/Knight/Knight.fbx Content/Knight/Knight.mdl \
+    --library Content/Material/PBR --mount Resources://Material/PBR
+```
+
+The manifest lists the slot as `"Resources://Material/PBR/Knight.mtl"` in place of the inline material, and every
+later bake lists it again (`models.md` 10.5). Nothing is edited in the manifest, whose materials a bake always
+writes again.
 
 ---
 

@@ -30,7 +30,8 @@ decoder only reads.
   48 kHz cannot hold, and upsampling adds no images above the source's band.
 - The two rates are reduced to a ratio of whole numbers, so every output frame falls on one of a fixed set of
   phases (160 for 44.1 kHz). Each phase's taps are computed once and sum to one, so a constant level stays level.
-- The source reads as silence past both ends.
+- The source reads as silence past both ends. With `--loop` it reads round its own ends instead, so the first and
+  last frames of a loop are filtered against each other and the seam stays clean.
 - The output holds `floor(frames × 48000 / rate)` frames.
 
 ---
@@ -60,7 +61,7 @@ decoder only reads.
 | `--encoding <e>` | `Encoding` | `Linear` | `Linear` (16-bit PCM), `Adaptive` (IMA ADPCM) or `Opus` |
 | `--bitrate <n>` | `Bitrate` | `96000` | Bits per second Opus aims for, across every channel |
 | `--compressed` | `Compress` | on | LZ4-compress the payload when that is smaller |
-| `--loop` | `Loop` | off | Encode an Opus sound as a loop, primed with its own tail, so it repeats without a click (4.3) |
+| `--loop` | `Loop` | off | Bake the sound as a loop, resampled round its own ends (1.1) and as Opus primed with its own tail (4.3), so it repeats without a click |
 
 An unknown `--encoding` is refused with exit `2`: `'<x>' is not a value '--encoding' takes`. So is a `--bitrate`
 that is not a number. A bitrate the Opus encoder refuses (`0`, say) fails the bake:
@@ -111,8 +112,8 @@ ADPCM adds a little hiss on quiet, high-frequency material. Compare by ear for s
 - With `--loop`, the sound is read round and round. The first packet opens with the sound's own tail, a prime of
   `959` frames less the lookahead, and the pre-skip covers the lookahead and the prime, `959` frames in all. What is
   encoded past the end, and the padding of the last packet, is the sound's own start instead of silence. The codec
-  then sees no edge at the seam, so the loop repeats without a click. `--loop` changes nothing for `Linear` and
-  `Adaptive`.
+  then sees no edge at the seam, so the loop repeats without a click. For `Linear` and `Adaptive`, `--loop` only
+  changes how a source at another rate is resampled (1.1).
 - A packet directory (one 16-bit length per packet) comes before the packets, so a seek finds its packet without
   walking the others.
 
@@ -132,7 +133,8 @@ would not shrink it).
 | Dialogue | `Opus`, `--bitrate 48000` to `64000` |
 
 Keep loops sample-accurate in the source. Opus pads its last packet, but the header's frame count is the source's
-exact frame count, which is what a decoder plays to. Bake a looping Opus sound with `--loop`, or its seam may click.
+exact frame count, which is what a decoder plays to. Bake a looping sound with `--loop`, whatever its encoding, or
+its seam may click.
 
 ---
 
@@ -196,12 +198,12 @@ public:
 
 | Class | Use |
 |---|---|
-| `Importer::Import(ConstSpan<Byte>, Text Type)` | Decode and resample into a `Sample` |
-| `Sample` | Interleaved float frames: `GetSamples()`, `GetFrequency()`, `GetStride()`, `GetFrames()` |
-| `Exporter::Export(ConstRef<Sample>, ConstRef<Profile>)` | Encode a `Sample` already at 48 kHz into `.snd` bytes |
+| `Importer::Import(ConstSpan<Byte>, Text Type, Bool Loop)` | Decode and resample into a `Sample`, round its own ends for a loop |
+| `Sample` | Interleaved float frames at 48 kHz: `GetSamples()`, `GetStride()`, `GetFrames()` |
+| `Exporter::Export(ConstRef<Sample>, ConstRef<Profile>)` | Encode a `Sample` into `.snd` bytes |
 
-`Exporter::Export` does not resample. Hand it a `Sample` at 48000 Hz. A sample at another rate is refused with
-`a sample at <n> Hz is not at the mixer's rate`, and an empty blob comes back.
+A `Sample` is always at the mixer's 48000 Hz, in one or two channels, and carries no rate of its own.
+`Exporter::Export` does not resample, so frames built by hand have to be at that rate already.
 
 ```cpp
 // Generate a one-second 440 Hz tone and bake it.
@@ -212,7 +214,7 @@ for (UInt64 Index = 0; Index < Frames; ++Index)
     Samples.GetData<Real32>()[Index] = 0.25f * Sine(6.2831853f * 440.0f * Index / 48000.0f);
 }
 
-const Studio::Sound::Sample Tone(Move(Samples), 48000, 1, Frames);
+const Studio::Sound::Sample Tone(Move(Samples), 1, Frames);
 Studio::Sound::Profile      Settings;
 Settings.Encoding = ZyAudio::Encoding::Adaptive;
 
@@ -228,9 +230,9 @@ Filesystem::Write("Content/Audio/Tone.snd", Bytes);
 |---|---|---|
 | `... channels ... is not one the mixer plays` | More than two channels | Downmix to stereo or mono |
 | `'<x>' is not a value '--encoding' takes` | Misspelt `--encoding` | `Linear`, `Adaptive` or `Opus` |
-| `a sample at N Hz is not at the mixer's rate` | Your own code handed `Exporter::Export` a sample at another rate | Resample to 48000 Hz before `Exporter::Export` |
 | `the Opus encoder refused a bitrate of N bits per second` | `--bitrate` of 0 | A bitrate such as `96000` |
-| A looping Opus sound clicks at its seam | Baked without `--loop` | `--loop` |
+| A looping sound clicks at its seam | Baked without `--loop` | `--loop` |
+| A sound built in code plays at the wrong pitch | Its frames were not at 48000 Hz, the rate every `Sample` is read at | Build the frames at 48000 Hz |
 | `the source is not a readable wav stream` | A WAV cut short, its data shorter than its header says | Export the WAV again |
 | Hiss on a quiet sound | ADPCM quantization | `Linear` or `Opus` |
 | Music file is huge | Baked with the default `Linear` | `--encoding Opus` |

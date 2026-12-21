@@ -118,10 +118,13 @@ its own charset.
 - Faces are asked in order: the main face first, then each fallback. The first face carrying a codepoint keeps it.
   A fallback gives only the codepoints no earlier face gave.
 - `--face` picks the main typeface out of its collection. Every fallback is read at its first face, index `0`.
-- **Metrics** (ascender, descender, underline) come from the first face that gives any glyph, normally the main face.
+- **Metrics** (ascender, descender, line gap, underline) come from the first face that gives any glyph, normally the
+  main face.
 - **Kerning** is read from each face for the glyphs it gives, and only among them. A fallback never changes the
   kerning of the main face's glyphs, and a pair across two faces has no kerning.
 - A fallback charset that cannot be read exits `2` before anything bakes.
+- A typeface that cannot be decoded fails the bake, a fallback as much as the main face. One that decodes but
+  carries none of the codepoints asked of it is passed over.
 - The split on `=` is at the last `=`, so a path may contain `=` as long as a charset follows.
 - Quote the list. `;` ends a command in most shells.
 - Every face is scaled to the same em size. A fallback designed with a different em box may sit higher or larger.
@@ -138,6 +141,7 @@ its own charset.
 | `Distance` | `--range`, in atlas texels |
 | `Ascender` | Typeface ascent, em units |
 | `Descender` | Typeface descent, em units (negative below the baseline) |
+| `Gap` | Typeface line gap (`hhea`), em units, which the line height adds to `Ascender - Descender` |
 | `UnderlineOffset` | From the `post` table, em units, or `-0.1` when the face leaves it unfilled |
 | `UnderlineSize` | `--underline` |
 | `UnderlineThickness` | From the `post` table, em units, or `0.05` when unfilled |
@@ -194,7 +198,7 @@ class Baker final
 {
 public:
     struct Source   { ConstSpan<Byte> Data; Text Type; Sequence<Interval> Charset; };
-    struct Fallback { Text Path; Text Charset; };
+    struct Fallback { Text Path; Sequence<Interval> Charset; };
 
     explicit Baker(Ref<ZyJob::Service> Scheduler);
 
@@ -212,8 +216,13 @@ Studio::Font::Profile Settings;
 Settings.Size = 48.0f;
 Studio::Font::Profile::Parse("latin1,punctuation", Settings.Charset);
 
-const Studio::Font::Baker::Fallback Icons[] = { { "Art/Fonts/Icons.ttf", "0xE000-0xE0FF" } };
-Fonts.Bake("Art/Fonts/Inter.ttf", "Content/UI/Inter.fnt", Settings, Icons);
+Sequence<Studio::Font::Baker::Fallback> Faces;
+
+Ref<Studio::Font::Baker::Fallback> Icons = Faces.Append();
+Icons.Path = "Art/Fonts/Icons.ttf";
+Studio::Font::Profile::Parse("0xE000-0xE0FF", Icons.Charset);
+
+Fonts.Bake("Art/Fonts/Inter.ttf", "Content/UI/Inter.fnt", Settings, Faces);
 ```
 
 ---

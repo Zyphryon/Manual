@@ -36,13 +36,12 @@ Studio pack <image|folder>... --output <tracker.json> [switches]
 
 Each operand is an image file or a folder.
 
-- **A folder** is listed (not recursively). Every file in it with a texture source extension (`png`, `jpg`, `jpeg`,
-  `tga`, `bmp`, `hdr`, `tex`) is taken, sorted by name case-insensitively so the pack is the same on every platform.
-- **A file** is taken as it is, whatever its extension, and fails later if it cannot be read.
-- The texture being written is skipped if a listed folder contains it (compared as text against the `--texture`
-  path).
-- `.tex` files are sources too. A folder that also holds older baked output packs that output again. Keep baked
-  files out of source folders.
+- **A folder** is listed (not recursively). Every image in it (`png`, `jpg`, `jpeg`, `tga`, `bmp`, `hdr`) is
+  taken, sorted by name case-insensitively so the pack is the same on every platform. A `.tex` in it is passed
+  over, as `bake` passes it over, so the texture being written and older output kept beside the art are never
+  packed again.
+- **A file** is taken as it is, whatever its extension, and fails later if it cannot be read. A `.tex` is a source
+  too, when it is named as an operand of its own.
 
 ### 2.2 Region names
 
@@ -136,9 +135,9 @@ older Studio put them. A tracker built without `--repack` keeps its places.
 For mipmapped atlases, give each region more extrusion and padding the deeper the chain goes. Two pixels hold up to
 about the second mip level.
 
-With `--transparent`, every fully clear texel inside a region's cell, its extrusion and padding included, takes the
-colour of the nearest visible texel, and its alpha stays 0. The clear space around a sprite then holds the sprite's
-own edge colour, so filtering and mips show no dark fringe.
+With `--transparent`, every fully clear texel of a slice takes the colour of the nearest visible texel, and its
+alpha stays 0. The clear space around a sprite, its extrusion and padding included, then holds the sprite's own edge
+colour, so filtering and mips show no dark fringe. A `--fill` with no alpha is written over the same way.
 
 ### 3.3 Format of the atlas
 
@@ -439,9 +438,7 @@ struct Region { Str Name; Str Source; UInt16 Layer = 0; Area From; UInt16 Slice 
 struct Tracker
 {
     static constexpr UInt32 kVersion = 1;
-    Str Texture; ZyGraphic::TextureLayout Layout; ZyGraphic::TextureFormat Format;
-    Bool Mipmaps = false; Bool Linear = true; Bool Compress = true;
-    Bool Opacity = false; Real32 Cutoff = 0.0f; Bool Normal = false;
+    Str Texture; ZyGraphic::TextureLayout Layout; Profile Settings;
     UInt16 Width, Height, Slices = 1, Padding, Extrude;
     Packer::Mode Mode = Packer::Mode::Atlas; Packer::Fitting Fit = Packer::Fitting::Stretch;
     UInt16 Headroom = 1; IntColor8 Fill; Sequence<Region> Regions;
@@ -455,6 +452,9 @@ struct Tracker
 ```
 
 (Abbreviated. Field defaults are as in section 5.)
+
+`Settings` is a `Texture::Profile`, and its `Format`, `Mipmaps`, `Linear`, `Compress`, `Opacity`, `Cutoff` and
+`Normal` are the keys of those names in the file. Its `Layered`, `Cube` and `Slice` are not saved.
 
 ### 10.2 `Packer`
 
@@ -489,26 +489,21 @@ UInt16 Count(Text Source);                                         // slices a s
 ```
 
 The composer reads each source once and caches it. `Folder` is the tracker's folder, which every relative path is
-resolved against.
+resolved against. `Profile` is what it reads and writes with. Pass the tracker's own `Settings`, or another profile
+to draw the tracker some other way without changing what it stores. The format written is the tracker's, which
+takes the profile's, or else the first source's, while it is `Unspecified`.
 
 ### 10.4 Packing from code
 
 This is what `pack` does, minus folder listing and name checks:
 
 ```cpp
-Studio::Texture::Baker   Textures(* Scheduler);
-Studio::Texture::Profile Settings;
-Settings.Linear  = false;
-Settings.Mipmaps = true;
+Studio::Texture::Baker Textures(* Scheduler);
 
 Studio::Texture::Tracker Atlas;
-Atlas.Texture  = "Icons.tex";
-Atlas.Mipmaps  = Settings.Mipmaps;   // kept so a later `build` writes it the same way
-Atlas.Linear   = Settings.Linear;
-Atlas.Compress = Settings.Compress;
-Atlas.Opacity  = Settings.Opacity;
-Atlas.Cutoff   = Settings.Cutoff;
-Atlas.Normal   = Settings.Normal;
+Atlas.Texture          = "Icons.tex";
+Atlas.Settings.Linear  = false;   // kept with the tracker, so a later `build` writes it the same way
+Atlas.Settings.Mipmaps = true;
 
 for (const Text Name : { "sword"_Text, "shield"_Text, "potion"_Text })
 {
@@ -521,7 +516,7 @@ Studio::Texture::Packer::Settings Layout;
 Layout.Padding = 2;
 Layout.Extrude = 1;
 
-Studio::Texture::Composer Drawer(Textures, "Content/UI", Settings);
+Studio::Texture::Composer Drawer(Textures, "Content/UI", Atlas.Settings);
 if (Drawer.Measure(Atlas) && Studio::Texture::Packer::Pack(Atlas, Layout) && Drawer.Build(Atlas))
 {
     Atlas.Write("Content/UI/Icons.json");
@@ -547,7 +542,6 @@ if (Drawer.Measure(Atlas) && Studio::Texture::Packer::Pack(Atlas, Layout) && Dra
 | A resized source shows its old crop | An older tracker stores the whole source as `From` | Delete that region's `From` |
 | Dark fringe around sprites under filtering | Clear texels hold black that filtering mixes in | `--transparent` on `pack` or `build` |
 | `is not valid JSON` | A hand edit broke the tracker | Fix the place the message names |
-| Old output packed into a new atlas | A `.tex` inside a source folder | Keep baked files elsewhere |
 | A hand-edited `Crop` was lost | `Crop` is written from `Rect` | Edit `Rect` |
 | A centred array region is refused | `--fit Center` with a region larger than the slice | `--fit Contain` or a larger `--extent` |
 
@@ -559,5 +553,6 @@ if (Drawer.Measure(Atlas) && Studio::Texture::Packer::Pack(Atlas, Layout) && Dra
 |---|---|
 | `Library/Texture/Source/Texture/Atlas/Tracker.hpp`, `Tracker.cpp` | The tracker structs, JSON reading and writing, path relating |
 | `Library/Texture/Source/Texture/Atlas/Packer.hpp`, `Packer.cpp` | Atlas (MaxRects) and array placement |
-| `Library/Texture/Source/Texture/Atlas/Composer.hpp`, `Composer.cpp` | Measuring, drawing, extrusion, colour bleed under `--transparent`, channel splicing |
+| `Library/Texture/Source/Texture/Atlas/Composer.hpp`, `Composer.cpp` | Measuring, drawing, extrusion, channel splicing |
+| `Library/Texture/Source/Texture/Process/Resampler.cpp` | The colour bleed under `--transparent`, the mips |
 | `Application/Source/Console.cpp` | `Pack`, `Build`, `Collect`, `ReadTracker` |
