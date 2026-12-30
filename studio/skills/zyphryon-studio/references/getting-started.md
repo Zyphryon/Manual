@@ -401,7 +401,6 @@ int main(int Count, char * Arguments[])
     }
 
     Host.Teardown();
-    ZyLog::Flush();
     return 0;
 }
 ```
