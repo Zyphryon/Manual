@@ -529,7 +529,7 @@ What an argument may be:
 | Argument | Written as |
 |---|---|
 | integers, `Bool`, `Real32`, `Real64` | numbers; a `Bool` as a flag |
-| `Text`, `Str`, `StrN`, any contiguous `Char` container | the characters |
+| a string literal, `Text`, `Str`, `StrN`, any contiguous `Char` container | the characters |
 | a type with `template<typename Output> void OnFormat(Ref<Output> Buffer) const` | whatever it writes (`Uri`, `JsonValue`, `JsonError`, vectors, `Angle`) |
 | a contiguous container | `[a, b, c]`; a `Table` writes `{"key": value, ...}` |
 | an enum | its name, or its number when the value has no name |
@@ -537,6 +537,7 @@ What an argument may be:
 **Traps**
 
 - Always number the placeholders. `{}` does not mean "the next argument". It is written as `{}`.
+- An argument of any other type, such as a pointer, does not compile.
 - A formatted argument is captured by address. Arguments are fine as temporaries inside the call, but do not build
   a `ZyFormat::Argument` yourself and keep it.
 

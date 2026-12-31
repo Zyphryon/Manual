@@ -183,7 +183,8 @@ ZY_APPLICATION(Demo::Application)
 
 `ZY_APPLICATION(Type)` writes `int main(int, char *[])`. It calls `ZyRuntime::Launch<Type>`, which static-asserts
 that `Type` derives from `Kernel`, constructs it on the stack, and calls
-`Kernel::Run(Count, Arguments, ZyRegisterModules())`. Never call `Run` yourself.
+`Kernel::Run(Count, Arguments, ZyRegisterModules())`. Never call `Run` yourself. The process exits with code 0 once the
+application ran, and 1 when it failed to start.
 
 ### 4.2 What `Run` does
 
@@ -197,8 +198,7 @@ that `Type` derives from `Kernel`, constructs it on the stack, and calls
 6. Calls your `OnInitialize()`. Return `true` to run. The window is shown only now, and only when you returned
    `true`.
 7. Loops: each frame calls your `OnTick(Delta)`, then every service's `OnTick` (the scene's phases run there, and the
-   graphic service submits the frame), until `Quit()` is called or the window is closed.
-8. Calls your `OnTerminate()`, detaches the modules, tears every service down, and flushes the log.
+   graphic service submits the frame), until `Quit()` is called or the window is closed.8. Calls your `OnTerminate()`, detaches the modules, tears every service down, and flushes the log.
 
 `runtime.md` covers each step in detail, the `Startup` fields, the services, and the headless switch.
 

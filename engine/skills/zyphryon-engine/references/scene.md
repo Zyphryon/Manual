@@ -480,7 +480,7 @@ Chain any of these on the temporary, then end with `.Each(callback)`:
 | `.Writes<T...>()` | Marks `T` changed for every visited entity (section 6). |
 | `.Rate(UInt16 Ticks)` | Runs once every `Ticks` progresses. |
 | `.Spread()` | Lets the walk run on the job workers when it pays. |
-| `.Reads<List>()` | Turns the system into a reader of a pull list (section 9). |
+| `.Reads<List>()` | Turns the system into a reader of a pull list (section 9), which is never spread: asserts after `.Spread()`. |
 
 There is no system handle. A system lives until its module is discarded (section 12) or the world ends.
 

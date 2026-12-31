@@ -393,7 +393,7 @@ void Forget(UInt32 Identifier);
   must be declared to the scene first (`scene.md`).
 - Code in another module (a library loaded at runtime) passes `Manifest::Bind<Type>()` made where the type is known.
   `Forget` takes a type back out before sealing, as such a library unloads.
-- At most `kMaxComponents` = 128 types.
+- At most `kMaxComponents` = 127 types.
 
 Sealing sorts the table by type name, so the order of declaration never reaches the wire. The hash both sides
 compare is built from each entry's name, size and audience. Rate is not part of it.

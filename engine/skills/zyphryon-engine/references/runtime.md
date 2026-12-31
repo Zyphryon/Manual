@@ -31,7 +31,7 @@ graphic drivers, and any module of your own). Call `ZyApplyModules` on your exec
 | Member | Use |
 |---|---|
 | `virtual void OnConfigure(Ref<Startup> Startup)` | Before any service exists. Change the startup parameters. |
-| `virtual Bool OnInitialize()` | After every service is up and the modules attached. Return `false` to exit at once. |
+| `virtual Bool OnInitialize()` | After every service is up and the modules attached. Return `false` to exit at once, with exit code 1. |
 | `virtual void OnTick(Real64 Delta)` | Once per frame, before the services tick. `Delta` in seconds. |
 | `virtual void OnTerminate()` | Once, before modules detach and services are torn down. |
 | `void Quit()` | Ends the loop after the current frame. |
@@ -52,6 +52,9 @@ graphic drivers, and any module of your own). Call `ZyApplyModules` on your exec
 If a service the application needs fails during step 3 (the window cannot open, no graphic driver starts), the
 kernel never calls `OnInitialize`, never ticks, and never calls `OnTerminate`. It detaches whatever modules it
 attached and tears down.
+
+`Run` returns `false` when a service failed or `OnInitialize` returned `false`, and the process then exits with code 1.
+Any other end exits with code 0.
 
 ### 1.3 The services the kernel registers
 
