@@ -184,7 +184,8 @@ ZY_APPLICATION(Demo::Application)
 `ZY_APPLICATION(Type)` writes `int main(int, char *[])`. It calls `ZyRuntime::Launch<Type>`, which static-asserts
 that `Type` derives from `Kernel`, constructs it on the stack, and calls
 `Kernel::Run(Count, Arguments, ZyRegisterModules())`. Never call `Run` yourself. The process exits with code 0 once the
-application ran, and 1 when it failed to start.
+application ran, and 1 when it failed to start. On Windows it also exports the two symbols that ask the NVIDIA and AMD
+drivers for the discrete GPU of a laptop with two, except in a `ZY_MODE_HEADLESS` build.
 
 ### 4.2 What `Run` does
 
